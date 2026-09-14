@@ -527,7 +527,8 @@ executeShellCommand maybeWorkingDir envVarsMap cmd = do
     tryExecute :: Maybe FilePath -> Map Text (Maybe Text) -> Text -> IO (Either Text (Text, Text, Int))
     tryExecute mWorkingDir envMap command = do
       let baseConfig = shell $ T.unpack command
-          withWorkingDir = configureWorkingDir mWorkingDir baseConfig
+          withClosedStdin = setStdin closed baseConfig
+          withWorkingDir = configureWorkingDir mWorkingDir withClosedStdin
       processConfig <- configureEnvVars envMap withWorkingDir
       (exitCode, out, err) <- readProcess processConfig
       let exitCodeInt = case exitCode of
