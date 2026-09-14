@@ -38,6 +38,7 @@ import qualified System.IO as IO
 import qualified Data.Aeson as Aeson
 import Text.Printf (printf)
 import Data.Foldable (for_)
+import System.Posix.Types (ProcessID)
 
 -- Configuration data types
 data Argument = Argument
@@ -149,6 +150,7 @@ type ReplId = Text
 
 data ReplHandle = ReplHandle
   { replProcess :: Process IO.Handle IO.Handle IO.Handle
+  , replProcessIdMay :: Maybe ProcessID
   , replStdin :: IO.Handle
   , replStdout :: IO.Handle
   , replStderr :: IO.Handle
@@ -573,7 +575,7 @@ killRepl replsRef replId = do
       -- Check if process is still running
       let process = replProcess replHandle
       maybeExitCode <- getExitCode process
-      
+
       -- Clean up typed-process's resources
       stopProcess process
 
@@ -581,11 +583,10 @@ killRepl replsRef replId = do
       -- make sure it doesn't leave orphan child processes.
       --
       -- TODO: skip if there are no child processes
-      maybeProcessId <- getPid process
-      for_ maybeProcessId $ \processId -> do
+      for_ (replProcessIdMay replHandle) $ \processId -> do
         -- the processGroupId is the same as the processId of the group leader
         let processGroupId = fromIntegral processId
-        
+
         -- ask nicely
         signalProcessGroup sigTERM processGroupId
 
@@ -745,6 +746,7 @@ startRepl replsRef maybeWorkingDir envVarsMap cmd = do
                         $ withEnvVars
 
       process <- startProcess processConfig
+      processIdMay <- getPid process
       let stdinH = getStdin process
           stdoutH = getStdout process
           stderrH = getStderr process
@@ -761,6 +763,7 @@ startRepl replsRef maybeWorkingDir envVarsMap cmd = do
       -- Store REPL handle
       let replHandle = ReplHandle
             { replProcess = process
+            , replProcessIdMay = processIdMay
             , replStdin = stdinH
             , replStdout = stdoutH
             , replStderr = stderrH
