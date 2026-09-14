@@ -5,7 +5,7 @@ module Mcp where
 
 import Control.Applicative ((<|>))
 import Control.Concurrent (threadDelay)
-import Control.Exception (catch, finally, SomeException)
+import Control.Exception (catch, finally, throwIO, SomeException)
 import Control.Monad (when)
 import Data.Aeson
 import Data.IORef
@@ -22,7 +22,9 @@ import System.Environment (getEnvironment)
 import System.Exit (ExitCode (..))
 import System.FilePath (takeDirectory, isAbsolute, (</>))
 import System.IO (hFlush, hIsEOF)
-import System.Posix.Signals (signalProcessGroup, sigTERM, sigKILL)
+import System.IO.Error (isDoesNotExistError)
+import System.Posix.Signals (signalProcessGroup, sigTERM, sigKILL, Signal)
+import System.Posix.Types (ProcessGroupID)
 import System.Process.Typed
 import qualified Data.Aeson.BetterErrors as ABE
 import qualified Data.Aeson.KeyMap as KM
@@ -581,26 +583,38 @@ killRepl replsRef replId = do
 
       -- Regardless of whether the process terminated gracefully or not,
       -- make sure it doesn't leave orphan child processes.
-      --
-      -- TODO: skip if there are no child processes
       for_ (replProcessIdMay replHandle) $ \processId -> do
         -- the processGroupId is the same as the processId of the group leader
         let processGroupId = fromIntegral processId
 
         -- ask nicely
-        signalProcessGroup sigTERM processGroupId
+        exists <- signalProcessGroupIfExists sigTERM processGroupId
 
-        -- Wait 2 more seconds
-        threadDelay 2000000
+        when exists $ do
+          -- Wait 2 more seconds
+          threadDelay 2000000
 
-        -- no more mister nice guy
-        signalProcessGroup sigKILL processGroupId
+          -- no more mister nice guy
+          _ <- signalProcessGroupIfExists sigKILL processGroupId
+          pure ()
 
       case maybeExitCode of
         Just _ -> do
           return $ Right $ "REPL " <> replId <> " has been stopped"
         Nothing -> do
           return $ Right $ "REPL " <> replId <> " has been killed"
+
+    -- Like signalProcessGroup, but returns whether there were any child
+    -- processes in the group _before_ the signal was set.
+    signalProcessGroupIfExists :: Signal -> ProcessGroupID -> IO Bool
+    signalProcessGroupIfExists sig pgid = do
+      (do
+        signalProcessGroup sig pgid
+        pure True
+        ) `catch` \e -> do
+          if isDoesNotExistError e
+            then pure False
+            else throwIO e
 
     handleException :: SomeException -> IO (Either Text Text)
     handleException e = return $ Left $ "Failed to kill REPL: " <> T.pack (show e)
