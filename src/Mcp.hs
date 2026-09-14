@@ -22,6 +22,7 @@ import System.Environment (getEnvironment)
 import System.Exit (ExitCode (..))
 import System.FilePath (takeDirectory, isAbsolute, (</>))
 import System.IO (hFlush, hIsEOF)
+import System.Posix.Signals (signalProcessGroup, sigTERM, sigKILL)
 import System.Process.Typed
 import qualified Data.Aeson.BetterErrors as ABE
 import qualified Data.Aeson.KeyMap as KM
@@ -36,6 +37,7 @@ import qualified Prelude (id)
 import qualified System.IO as IO
 import qualified Data.Aeson as Aeson
 import Text.Printf (printf)
+import Data.Foldable (for_)
 
 -- Configuration data types
 data Argument = Argument
@@ -565,19 +567,38 @@ killRepl replsRef replId = do
       -- Close stdin
       IO.hClose (replStdin replHandle)
 
-      -- Wait 3 seconds (3000000 microseconds)
-      threadDelay 3000000
+      -- Wait 2 seconds (2000000 microseconds)
+      threadDelay 2000000
 
-      -- Check if process is still running and kill it
+      -- Check if process is still running
       let process = replProcess replHandle
       maybeExitCode <- getExitCode process
+      
+      -- Clean up typed-process's resources
+      stopProcess process
+
+      -- Regardless of whether the process terminated gracefully or not,
+      -- make sure it doesn't leave orphan child processes.
+      --
+      -- TODO: skip if there are no child processes
+      maybeProcessId <- getPid process
+      for_ maybeProcessId $ \processId -> do
+        -- the processGroupId is the same as the processId of the group leader
+        let processGroupId = fromIntegral processId
+        
+        -- ask nicely
+        signalProcessGroup sigTERM processGroupId
+
+        -- Wait 2 more seconds
+        threadDelay 2000000
+
+        -- no more mister nice guy
+        signalProcessGroup sigKILL processGroupId
+
       case maybeExitCode of
-        Just _ ->
-          -- Process already exited
+        Just _ -> do
           return $ Right $ "REPL " <> replId <> " has been stopped"
         Nothing -> do
-          -- Process still running, need to kill it
-          stopProcess process
           return $ Right $ "REPL " <> replId <> " has been killed"
 
     handleException :: SomeException -> IO (Either Text Text)
@@ -720,6 +741,7 @@ startRepl replsRef maybeWorkingDir envVarsMap cmd = do
       let processConfig = setStdin createPipe
                         $ setStdout createPipe
                         $ setStderr createPipe
+                        $ setCreateGroup True
                         $ withEnvVars
 
       process <- startProcess processConfig
