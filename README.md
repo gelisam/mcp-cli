@@ -160,9 +160,9 @@ Using this extended format, you can also specify
       ]
     }
   ],
-  "envVars": [
+  "envVars": {
     "NO_COLOR": "true",
     "PAGER": null
-  ]
+  }
 }
 ```
